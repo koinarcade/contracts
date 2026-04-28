@@ -1,0 +1,19 @@
+{
+  "network": "bsc",
+  "chainId": 56,
+  "website": "https://koinarcade.com",
+  "contracts": {
+    "koinArcadeVault": "0xa57eBCDb0a28007B36C58890B6c498fDbAC6a413",
+    "koinArcadeVaultImpl": "0x945C166E29b23DBd2ad41722325dfE7706605BB9"
+  },
+  "supportedTokens": {
+    "USDC": {
+      "address": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+      "decimals": 18
+    },
+    "USDT": {
+      "address": "0x55d398326f99059fF775485246999027B3197955",
+      "decimals": 18
+    }
+  }
+}
