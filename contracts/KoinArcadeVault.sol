@@ -13,7 +13,17 @@ import "./base/BaseVault.sol";
 contract KoinArcadeVault is BaseVault {
     using SafeERC20 for IERC20;
 
+    error InvalidRecipientAddress();
+    error MismatchedBatchLengths(
+        uint256 recipientsLength,
+        uint256 amountsLength
+    );
+    error EmptyBatch();
+    error InsufficientVaultBalance(uint256 requested, uint256 available);
+    error ZeroReceivedAmount(address token, uint256 requestedAmount);
+
     mapping(address => uint8) public tokenDecimals;
+    mapping(address => uint256) private supportedTokenIndexPlusOne;
 
     event Deposited(
         address indexed user,
@@ -46,7 +56,13 @@ contract KoinArcadeVault is BaseVault {
      * @dev Adds a supported token with its decimals.
      */
     function addSupportedToken(address token) external override onlyOwner {
-        _addSupportedToken(token);
+        if (token == address(0)) revert InvalidTokenAddress();
+        if (isSupportedToken[token]) revert TokenAlreadySupported(token);
+
+        isSupportedToken[token] = true;
+        supportedTokensList.push(token);
+        supportedTokenIndexPlusOne[token] = supportedTokensList.length;
+
         uint8 decimals = IERC20Metadata(token).decimals();
         tokenDecimals[token] = decimals;
         emit TokenSupported(token, decimals);
@@ -56,22 +72,43 @@ contract KoinArcadeVault is BaseVault {
      * @dev Removes a supported token and clears its decimals.
      */
     function removeSupportedToken(address token) external override onlyOwner {
-        _removeSupportedToken(token);
+        if (!isSupportedToken[token]) revert UnsupportedToken(token);
+
+        uint256 tokenIndexPlusOne = supportedTokenIndexPlusOne[token];
+        uint256 lastIndex = supportedTokensList.length - 1;
+        uint256 tokenIndex = tokenIndexPlusOne - 1;
+
+        if (tokenIndex != lastIndex) {
+            address lastToken = supportedTokensList[lastIndex];
+            supportedTokensList[tokenIndex] = lastToken;
+            supportedTokenIndexPlusOne[lastToken] = tokenIndexPlusOne;
+        }
+
+        supportedTokensList.pop();
+        isSupportedToken[token] = false;
+        delete supportedTokenIndexPlusOne[token];
         delete tokenDecimals[token];
         emit TokenRemoved(token);
     }
 
     /**
      * @dev Deposit supported tokens into the arcade vault.
+     * Emits the amount actually received by the vault to avoid accounting drift
+     * when integrating additional tokens with non-standard transfer behavior.
      */
     function deposit(
         address token,
         uint256 amount
     ) external whenNotPaused nonReentrant onlySupportedToken(token) {
-        require(amount > 0, "Amount must be greater than 0");
+        if (amount == 0) revert ZeroAmount();
 
+        uint256 balanceBefore = IERC20(token).balanceOf(address(this));
         IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
-        emit Deposited(msg.sender, token, amount);
+        uint256 received = IERC20(token).balanceOf(address(this)) -
+            balanceBefore;
+        if (received == 0) revert ZeroReceivedAmount(token, amount);
+
+        emit Deposited(msg.sender, token, received);
     }
 
     /**
@@ -81,13 +118,14 @@ contract KoinArcadeVault is BaseVault {
         address token,
         address to,
         uint256 amount
-    ) external onlyOwner nonReentrant onlySupportedToken(token) {
-        require(to != address(0), "Invalid recipient address");
-        require(amount > 0, "Amount must be greater than 0");
-        require(
-            IERC20(token).balanceOf(address(this)) >= amount,
-            "Insufficient vault balance"
-        );
+    ) external onlyOwner nonReentrant {
+        if (token == address(0)) revert InvalidTokenAddress();
+        if (to == address(0)) revert InvalidRecipientAddress();
+        if (amount == 0) revert ZeroAmount();
+
+        uint256 available = IERC20(token).balanceOf(address(this));
+        if (available < amount)
+            revert InsufficientVaultBalance(amount, available);
 
         IERC20(token).safeTransfer(to, amount);
         emit Withdrawn(to, token, amount);
@@ -100,28 +138,27 @@ contract KoinArcadeVault is BaseVault {
         address token,
         address[] calldata recipients,
         uint256[] calldata amounts
-    ) external onlyOwner nonReentrant onlySupportedToken(token) {
-        require(
-            recipients.length == amounts.length,
-            "Mismatched batch lengths"
-        );
-        require(recipients.length > 0, "Empty batch");
-
-        uint256 total;
-        for (uint256 i = 0; i < amounts.length; i++) {
-            total += amounts[i];
+    ) external onlyOwner nonReentrant {
+        if (token == address(0)) revert InvalidTokenAddress();
+        if (recipients.length != amounts.length) {
+            revert MismatchedBatchLengths(recipients.length, amounts.length);
         }
-        require(
-            IERC20(token).balanceOf(address(this)) >= total,
-            "Insufficient vault balance"
-        );
-        total = 0;
+        if (recipients.length == 0) revert EmptyBatch();
+
+        IERC20 vaultToken = IERC20(token);
+        uint256 remainingBalance = vaultToken.balanceOf(address(this));
+        uint256 total;
         for (uint256 i = 0; i < recipients.length; i++) {
             address recipient = recipients[i];
             uint256 amount = amounts[i];
-            require(recipient != address(0), "Invalid recipient address");
-            require(amount > 0, "Amount must be greater than 0");
-            IERC20(token).safeTransfer(recipient, amount);
+            if (recipient == address(0)) revert InvalidRecipientAddress();
+            if (amount == 0) revert ZeroAmount();
+            if (remainingBalance < amount) {
+                revert InsufficientVaultBalance(amount, remainingBalance);
+            }
+
+            remainingBalance -= amount;
+            vaultToken.safeTransfer(recipient, amount);
             emit Withdrawn(recipient, token, amount);
             total += amount;
         }

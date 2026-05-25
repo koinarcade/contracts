@@ -23,6 +23,11 @@ abstract contract BaseVault is
 {
     using SafeERC20 for IERC20;
 
+    error InvalidTokenAddress();
+    error UnsupportedToken(address token);
+    error TokenAlreadySupported(address token);
+    error ZeroAmount();
+
     mapping(address => bool) public isSupportedToken;
     address[] public supportedTokensList;
 
@@ -49,7 +54,7 @@ abstract contract BaseVault is
      * @dev Modifier to ensure the token is whitelisted.
      */
     modifier onlySupportedToken(address token) {
-        require(isSupportedToken[token], "Token not supported");
+        if (!isSupportedToken[token]) revert UnsupportedToken(token);
         _;
     }
 
@@ -72,15 +77,15 @@ abstract contract BaseVault is
     }
 
     function _addSupportedToken(address token) internal {
-        require(token != address(0), "Invalid token address");
-        require(!isSupportedToken[token], "Token already supported");
+        if (token == address(0)) revert InvalidTokenAddress();
+        if (isSupportedToken[token]) revert TokenAlreadySupported(token);
 
         isSupportedToken[token] = true;
         supportedTokensList.push(token);
     }
 
     function _removeSupportedToken(address token) internal {
-        require(isSupportedToken[token], "Token not supported");
+        if (!isSupportedToken[token]) revert UnsupportedToken(token);
 
         isSupportedToken[token] = false;
 
@@ -112,8 +117,8 @@ abstract contract BaseVault is
         address token,
         uint256 amount
     ) external onlyOwner nonReentrant {
-        require(token != address(0), "Invalid token address");
-        require(amount > 0, "Amount must be greater than 0");
+        if (token == address(0)) revert InvalidTokenAddress();
+        if (amount == 0) revert ZeroAmount();
 
         IERC20(token).safeTransfer(msg.sender, amount);
         emit EmergencyWithdrawal(token, msg.sender, amount);
